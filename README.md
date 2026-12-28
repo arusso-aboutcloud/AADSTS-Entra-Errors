@@ -53,6 +53,10 @@ A fully automated, €0/month reference tool that scrapes the [Microsoft Entra I
 
 **Cron Trigger:** Every 6 hours — scrapes Microsoft Learn and refreshes KV.
 
+A sync that finds fewer than 80% of the stored codes (minimum 50) is reported as a parser error, and the stored data is left unchanged.
+
+**Tests:** `node --test api/worker.test.mjs`
+
 ### Pages
 
 | Property | Value |
