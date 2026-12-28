@@ -100,10 +100,10 @@ function autoClassify(code, description) {
 // ── SCRAPER ───────────────────────────────────────────────────────────────────
 
 // Strips tags, including one left unclosed because the text was cut off mid-tag.
+// Splitting on "<" guarantees that none can remain in the result.
 function stripTags(s) {
-  const cut = s.lastIndexOf("<");
-  const text = cut > s.lastIndexOf(">") ? s.slice(0, cut) : s;
-  return text.replace(/<[^>]+>/g, "").replace(/[<>]/g, "");
+  const [text, ...tags] = s.split("<");
+  return text + tags.map(t => (t.includes(">") ? t.slice(t.indexOf(">") + 1) : "")).join("");
 }
 
 // Decodes in one pass, so "&amp;lt;" becomes "&lt;" and is not decoded twice.
