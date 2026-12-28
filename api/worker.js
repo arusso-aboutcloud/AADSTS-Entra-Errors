@@ -99,17 +99,46 @@ function autoClassify(code, description) {
 
 // ── SCRAPER ───────────────────────────────────────────────────────────────────
 
+// Bump when parsing changes the text it produces. The next sync then stores the
+// new text as the comparison baseline instead of logging every code as changed.
+const PARSER_VERSION = 2;
+
+// A sync is rejected below this many codes, or below this share of stored codes.
+const MIN_CODES = 50;
+const MIN_SHARE = 0.8;
+
 // Strips tags, including one left unclosed because the text was cut off mid-tag.
 // Splitting on "<" guarantees that none can remain in the result.
 function stripTags(s) {
   const [text, ...tags] = s.split("<");
-  return text + tags.map(t => (t.includes(">") ? t.slice(t.indexOf(">") + 1) : "")).join("");
+  return text + tags.map(t => {
+    if (!t.includes(">")) return "";
+    const gap = /^\/?(?:br|p|div|ul|ol|li)\b/i.test(t) ? " " : "";
+    return gap + t.slice(t.indexOf(">") + 1);
+  }).join("");
 }
 
 // Decodes in one pass, so "&amp;lt;" becomes "&lt;" and is not decoded twice.
 function decodeEntities(s) {
-  const map = { "&amp;": "&", "&lt;": "<", "&gt;": ">" };
-  return s.replace(/&(?:amp|lt|gt);/g, e => map[e]);
+  const map = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&nbsp;": " " };
+  return s.replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g, e => map[e]);
+}
+
+function cellText(cell) {
+  return decodeEntities(stripTags(cell)).replace(/\s+/g, " ").trim();
+}
+
+// Reads the two-column "Error | Description" table rows on the Learn page.
+// If a code is listed twice, the last row wins.
+function parseLearnPage(html) {
+  const codes = {};
+  for (const row of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const cells = Array.from(row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi), m => cellText(m[1]));
+    if (cells.length < 2) continue;
+    const code = cells[0].match(/^(?:AADSTS)?(\d{4,8})$/i);
+    if (code && cells[1].length > 5) codes["AADSTS" + code[1]] = cells[1];
+  }
+  return codes;
 }
 
 async function scrapeLearnPage() {
@@ -117,34 +146,28 @@ async function scrapeLearnPage() {
     const res = await fetch(LEARN_URL, {
       headers: { "User-Agent": "Mozilla/5.0 (compatible; aboutcloud-entra-errors/4.0)" }
     });
-    if (!res.ok) return { ok: false, error: "HTTP " + res.status, codes: {} };
-    const html = await res.text();
-    const parsed = {};
-    const re = /\|\s*(AADSTS\d+)\s*\|\s*([^|]{10,300})\|/gi;
-    let m;
-    while ((m = re.exec(html)) !== null) {
-      const code = m[1].trim().toUpperCase();
-      const desc = decodeEntities(stripTags(m[2])).trim();
-      if (code && desc.length > 5) parsed[code] = desc;
-    }
-    if (Object.keys(parsed).length < 10) {
-      const re2 = /AADSTS(\d{4,6})[^\w]([^\n\r]{10,250})/g;
-      while ((m = re2.exec(html)) !== null) {
-        const code = "AADSTS" + m[1];
-        const desc = stripTags(m[2]).trim();
-        if (!parsed[code] && desc.length > 10) parsed[code] = desc;
-      }
-    }
-    return { ok: Object.keys(parsed).length > 5, codes: parsed, count: Object.keys(parsed).length };
+    if (!res.ok) return { ok: false, error: "HTTP " + res.status, codes: {}, count: 0 };
+    const codes = parseLearnPage(await res.text());
+    return { ok: true, codes, count: Object.keys(codes).length };
   } catch (e) {
-    return { ok: false, error: e.message, codes: {} };
+    return { ok: false, error: e.message, codes: {}, count: 0 };
   }
 }
 
 // ── SYNC ──────────────────────────────────────────────────────────────────────
 
 async function syncCodes() {
-  const scraped = await scrapeLearnPage();
+  const scraped  = await scrapeLearnPage();
+  const existing = JSON.parse(await ENTRA_ERRORS.get(KV_CODES) || "{}");
+
+  // Codes are never removed from the store, so a sharp drop means the page
+  // layout changed. Report it and keep the stored data as it is.
+  const required = Math.max(MIN_CODES, Math.ceil(Object.keys(existing).length * MIN_SHARE));
+  if (scraped.ok && scraped.count < required) {
+    scraped.ok = false;
+    scraped.error = `Found ${scraped.count} codes, expected at least ${required}`;
+  }
+
   await ENTRA_ERRORS.put(KV_PARSER_HEALTH, JSON.stringify({
     last_attempt: new Date().toISOString(),
     ok: scraped.ok,
@@ -153,16 +176,22 @@ async function syncCodes() {
   }));
   if (!scraped.ok) return { ok: false, error: scraped.error };
 
-  const existing  = JSON.parse(await ENTRA_ERRORS.get(KV_CODES) || "{}");
   const changelog = JSON.parse(await ENTRA_ERRORS.get(KV_CHANGELOG) || "[]");
+  const lastSync  = JSON.parse(await ENTRA_ERRORS.get(KV_LAST_SYNC) || "null");
+  const baseline  = lastSync?.parser_version !== PARSER_VERSION;
   const changes   = [];
-  let newCount = 0, changedCount = 0;
+  let newCount = 0, changedCount = 0, baselineCount = 0;
 
   for (const [code, description] of Object.entries(scraped.codes)) {
     if (!existing[code]) {
       existing[code] = autoClassify(code, description);
       changes.push({ type: "new", code, date: new Date().toISOString(), description });
       newCount++;
+    } else if (baseline) {
+      if (existing[code].source_description !== description) {
+        existing[code].source_description = description;
+        baselineCount++;
+      }
     } else if (existing[code].source_description && existing[code].source_description !== description) {
       changes.push({ type: "changed", code, date: new Date().toISOString(), old: existing[code].source_description, new: description });
       existing[code].source_description = description;
@@ -179,9 +208,11 @@ async function syncCodes() {
     total_codes: Object.keys(existing).length,
     scraped_codes: scraped.count,
     new: newCount,
-    changed: changedCount
+    changed: changedCount,
+    baselined: baselineCount,
+    parser_version: PARSER_VERSION
   }));
-  return { ok: true, newCount, changedCount, total: Object.keys(existing).length };
+  return { ok: true, newCount, changedCount, baselineCount, total: Object.keys(existing).length };
 }
 
 // ── FETCH HANDLER ─────────────────────────────────────────────────────────────
