@@ -101,7 +101,7 @@ function autoClassify(code, description) {
 
 // Strips tags, including one left unclosed because the text was cut off mid-tag.
 function stripTags(s) {
-  return s.replace(/<[^>]*>?/g, "");
+  return s.replace(/<[^>]*$/, "").replace(/<[^>]+>/g, "").replace(/[<>]/g, "");
 }
 
 // Decodes in one pass, so "&amp;lt;" becomes "&lt;" and is not decoded twice.
