@@ -64,7 +64,7 @@
 <link rel="icon" type="image/png" href="assets/aboutcloud-icon-256.png" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@300;400;500;600;700&family=DM+Mono:wght@400;500&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet" />
-<script src="https://cdnjs.cloudflare.com/ajax/libs/fuse.js/7.0.0/fuse.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/fuse.js/7.0.0/fuse.min.js" integrity="sha512-GrJ4P9yra6dftp5O0eaKFKS4ch1FYn1xR/VCHQIMJO1LNqcKhjkAkAETHYoE81Ffh3BjCJMWA/AZSYP521jxFA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <!-- Analytics — replace with your own: https://analytics.aboutcloud.io -->
 
 <style>
@@ -959,13 +959,16 @@ async function load() {
       const clbar = document.getElementById("clBar");
       clbar.style.display = "block";
       clbar.innerHTML = `⚡ <strong>Recent changes:</strong> &nbsp;` +
-        cl.map(x => `<strong style="color:var(--text)">${x.code}</strong> ${x.type === "new" ? "added" : "updated"}`).join(" &nbsp;·&nbsp; ");
+        cl.map(x => `<strong style="color:var(--text)">${h(x.code)}</strong> ${x.type === "new" ? "added" : "updated"}`).join(" &nbsp;·&nbsp; ");
     }
 
     render();
   } catch(e) {
-    document.getElementById("grid").innerHTML =
-      `<div class="ph" style="color:var(--ca)">⚠️ Failed to load — ${e.message}</div>`;
+    const err = document.createElement("div");
+    err.className = "ph";
+    err.style.color = "var(--ca)";
+    err.textContent = `⚠️ Failed to load — ${e.message}`;
+    document.getElementById("grid").replaceChildren(err);
   }
 }
 

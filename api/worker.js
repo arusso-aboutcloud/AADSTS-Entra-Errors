@@ -99,6 +99,19 @@ function autoClassify(code, description) {
 
 // ── SCRAPER ───────────────────────────────────────────────────────────────────
 
+// Strips tags, including one left unclosed because the text was cut off mid-tag.
+// Splitting on "<" guarantees that none can remain in the result.
+function stripTags(s) {
+  const [text, ...tags] = s.split("<");
+  return text + tags.map(t => (t.includes(">") ? t.slice(t.indexOf(">") + 1) : "")).join("");
+}
+
+// Decodes in one pass, so "&amp;lt;" becomes "&lt;" and is not decoded twice.
+function decodeEntities(s) {
+  const map = { "&amp;": "&", "&lt;": "<", "&gt;": ">" };
+  return s.replace(/&(?:amp|lt|gt);/g, e => map[e]);
+}
+
 async function scrapeLearnPage() {
   try {
     const res = await fetch(LEARN_URL, {
@@ -111,14 +124,14 @@ async function scrapeLearnPage() {
     let m;
     while ((m = re.exec(html)) !== null) {
       const code = m[1].trim().toUpperCase();
-      const desc = m[2].replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").trim();
+      const desc = decodeEntities(stripTags(m[2])).trim();
       if (code && desc.length > 5) parsed[code] = desc;
     }
     if (Object.keys(parsed).length < 10) {
       const re2 = /AADSTS(\d{4,6})[^\w]([^\n\r]{10,250})/g;
       while ((m = re2.exec(html)) !== null) {
         const code = "AADSTS" + m[1];
-        const desc = m[2].replace(/<[^>]+>/g, "").trim();
+        const desc = stripTags(m[2]).trim();
         if (!parsed[code] && desc.length > 10) parsed[code] = desc;
       }
     }
